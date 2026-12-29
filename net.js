@@ -7,6 +7,12 @@
   var ICE = [{ urls: ["stun:stun.cloudflare.com:3478", "stun:stun.l.google.com:19302"] }];
   function id(n) { var a = new Uint8Array(n), s = ""; crypto.getRandomValues(a); for (var i = 0; i < n; i++) s += LETTERS[a[i] % LETTERS.length]; return s; }
 
+  // Words from a stranger's browser are never shown: only these.
+  var SAYS = ["That party runs a different version. Reload the page", "That party is full"];
+  function known(s) { return SAYS.indexOf(s) >= 0 ? s : "Could not join that party"; }
+  // A guest has little to say, a host a lot. Far more than that is an attempt to choke the match: it is left out, and whoever goes on is put out.
+  var MOST = 120, SPARE = 600, LONGEST = 64;
+
   // ---- the message service: many people, one named channel
   function localChannel(name, hear) {
     var c = new BroadcastChannel("gaw-" + name), open = true; c.onmessage = function (e) { if (open) hear(e.data); };
@@ -59,6 +65,11 @@
 
   function drop(p, quiet) { if (p.gone) return; p.gone = true; var was = p.up; p.up = false; try { p.pc.close(); } catch (e) { } delete peers[p.n]; if (quiet) return; if (was) inbox.push([p.n, new Uint8Array([254])]); if (!N.host && N.state) stop(was ? "The host has left" : "Could not connect to that party"); card(); }
 
+  function fair(p, b) {
+    var t = Date.now(); p.left = Math.min(SPARE, (p.left === undefined ? SPARE : p.left) + (t - (p.last || t)) * MOST / 1000); p.last = t;
+    if (p.left >= 1 && b.length <= LONGEST) { p.left--; return true; } p.over = (p.over || 0) + 1; if (p.over > 2000) N.kick(p.n); return false;
+  }
+
   function peer(n, them, starts) {
     var pc = new RTCPeerConnection({ iceServers: cfg.local ? [] : ICE }), p = peers[n] = { n: n, them: them, pc: pc, up: false, out: [], since: Date.now() }, held = [], timer = 0;
     function flush() { timer = 0; if (held.length && room) room.send({ t: "ice", to: them, from: me, ice: held.splice(0) }); }
@@ -67,7 +78,7 @@
     function wire(c, sure) {
       c.binaryType = "arraybuffer"; if (sure) p.sure = c; else p.fast = c;
       c.onopen = function () { if (p.sure && p.fast && p.sure.readyState === "open" && p.fast.readyState === "open" && !p.up && !p.gone) { p.up = true; inbox.push([n, new Uint8Array([253])]); if (!N.host) { N.state = 2; if (room) { room.close(); room = null; } } card(); } };
-      c.onclose = function () { drop(p); }; c.onmessage = function (e) { var b = new Uint8Array(e.data); if (b[0] === 255) { drop(p); return; } if (b[0] >= 253) return; if (inbox.length < 4000) inbox.push([n, b]); };
+      c.onclose = function () { drop(p); }; c.onmessage = function (e) { var b = new Uint8Array(e.data); if (b[0] === 255) { drop(p); return; } if (b[0] >= 253) return; if (N.host && !fair(p, b)) return; if (b.length > 16380) return; if (inbox.length < 4000) inbox.push([n, b]); };
     }
     if (starts) { wire(pc.createDataChannel("sure"), true); wire(pc.createDataChannel("fast", { ordered: false, maxRetransmits: 0 }), false); }
     else pc.ondatachannel = function (e) { wire(e.channel, e.channel.label === "sure"); };
@@ -92,7 +103,7 @@
   }
   // the message service may drop out during a long match: come back to it, so that friends can still join
   function keep(code) { every(function () { if (room && room.dead()) { room = channel("room-" + code, hostHears); room.ready.catch(function () { }); if (N.open && finder) { finder.close(); finder = channel("find", found); finder.ready.catch(function () { }); } } }, 8000); }
-  N.hostParty = function () { return hostRoom(id(5), false); };
+  N.hostParty = function () { return hostRoom(id(8), false); };
 
   // ---- a guest
   N.join = function (code, quiet) {
@@ -100,7 +111,7 @@
     return new Promise(function (done) {
       function lost(why) { if (mine === turn) stop(why); done(false); }
       room = channel("room-" + code, function (m) {
-        if (mine !== turn || !m || m.to !== me) return; if (m.t === "no") { lost(m.why); return; }
+        if (mine !== turn || !m || m.to !== me) return; if (m.t === "no") { lost(known(m.why)); return; }
         if (m.t === "offer" && !p) {
           p = peer(1, m.from, false); p.pc.setRemoteDescription({ type: "offer", sdp: m.sdp }).then(function () { p.said(); return p.pc.createAnswer(); }).then(function (a) { return p.pc.setLocalDescription(a); }).then(function () { if (room) room.send({ t: "answer", to: m.from, from: me, sdp: p.pc.localDescription.sdp }); }).catch(function () { lost("Could not connect to that party"); });
         }
@@ -119,7 +130,7 @@
       if (!m || m.v !== VERSION || !N.host || !N.open || N.state !== 2) return; var n = count(); if (m.t === "who" && m.from !== me && n < seats) later(function () { if (finder) finder.send({ t: "here", to: m.from, code: N.code, n: n, v: VERSION }); }, Math.random() * 250);
       // two people who started looking at the same moment: the one whose code comes later joins the other
       var to = m.t === "who" && m.code && m.n === 1 && m.code < N.code ? m.code : m.t === "here" && m.to === me && m.n > 1 ? m.code : ""; // still alone, and there is a party with people in it
-      if (to && n === 1 && !busy() && !playing) N.join(to, true).then(function (ok) { if (ok) N.open = true; else if (!N.state) hostRoom(id(5), true); });
+      if (to && n === 1 && !busy() && !playing) N.join(to, true).then(function (ok) { if (ok) N.open = true; else if (!N.state) hostRoom(id(8), true); });
   }
   function seek() {
     var asks = 0, t = every(function () { if (count() > 1 || asks++ > 200) return; finder.send({ t: "who", from: me, code: N.code, n: 1, v: VERSION }); }, 4000 + Math.random() * 1500);
@@ -130,7 +141,7 @@
     var look = channel("find", function (m) { if (m && m.t === "here" && m.to === me && m.v === VERSION) seen.push(m); });
     return look.ready.then(function () { look.send({ t: "who", from: me, n: 0, v: VERSION }); return new Promise(function (r) { setTimeout(r, 1300); }); }).then(function () {
       look.close(); if (mine !== turn) return false; seen.sort(function (a, b) { return b.n - a.n; });
-      function attempt(i) { if (i >= seen.length || i > 2) return hostRoom(id(5), true); return N.join(seen[i].code, true).then(function (ok) { if (ok) { N.open = true; return true; } return N.state ? false : attempt(i + 1); }); }
+      function attempt(i) { if (i >= seen.length || i > 2) return hostRoom(id(8), true); return N.join(seen[i].code, true).then(function (ok) { if (ok) { N.open = true; return true; } return N.state ? false : attempt(i + 1); }); }
       return attempt(0);
     }).catch(function () { if (mine === turn) stop("Online play cannot be reached right now"); return false; });
   };
