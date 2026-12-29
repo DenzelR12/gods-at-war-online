@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>Gods at War</title>
+<link rel="icon" href="data:,">
+<style>
+@font-face{font-family:Head;src:url(Inter-BoldItalic.otf);font-display:block}
+html,body{margin:0;height:100%;background:#09080e;overflow:hidden;overscroll-behavior:none;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent;color:#fff;font-family:Head,system-ui,sans-serif}
+#c{display:block;width:100vw;height:100vh;height:100dvh;outline:none}
+#turn{display:none;position:fixed;inset:0;z-index:9;align-items:center;justify-content:center;text-align:center;background:#09080e;font-size:34px;font-style:italic}
+@media (pointer:coarse) and (orientation:portrait){#turn{display:flex}}
+#load{position:fixed;inset:0;display:flex;flex-direction:column;justify-content:flex-end;padding:0 7vw 11vh;background:linear-gradient(100deg,#09080e 30%,#0000 75%),radial-gradient(ellipse at 88% 105%,#d9682f 0,#7a3044 28%,#2a1838 55%,#09080e 82%)}
+h1{margin:0;font-weight:700;font-style:italic;line-height:.95;font-size:clamp(44px,9vw,120px);letter-spacing:-.02em}
+#bar{width:min(520px,80vw);height:6px;margin-top:26px;background:#ffffff1f;transform:skewX(-14deg);overflow:hidden}#fill{height:100%;width:0;background:linear-gradient(90deg,#ff8a2b,#ffd166);transition:width .25s}
+#party{display:none;position:fixed;z-index:5;--u:min(100vw/1280,100vh/720);right:calc(var(--u)*22);top:calc(50vh - var(--u)*318);width:calc(var(--u)*480);box-sizing:border-box;align-items:center;gap:10px;padding:6px 6px 6px 14px;border-radius:9px;background:#09080ee0;font:600 15px system-ui,sans-serif}
+#plink{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#e6e4f2;user-select:text;-webkit-user-select:text}
+#pcopy{border:0;border-radius:7px;padding:9px 14px;font:inherit;background:#ffc752;color:#09080e;cursor:pointer;touch-action:manipulation}
+#msg{min-height:1.4em;margin-top:14px;max-width:80vw;font:600 16px system-ui,sans-serif;color:#c7c5db}
+</style>
+</head>
+<body>
+<canvas id="c" tabindex="-1"></canvas>
+<div id="turn">Turn your screen sideways<br>to play</div>
+<div id="party"><span id="plink"></span><button id="pcopy" tabindex="-1">Copy link</button></div>
+<div id="load"><h1>GODS<br>AT WAR</h1><div id="bar"><div id="fill"></div></div><div id="msg">Loading the city</div></div>
+<script src="net.js"></script>
+<script>
+document.getElementById("pcopy").addEventListener("click",function(){GawNet.share();document.getElementById("c").focus()});
+// Tablets get the set of files made for them, if it is there. "?ipad" in the address asks for it on a computer.
+var finger=navigator.maxTouchPoints>0&&matchMedia("(pointer:coarse)").matches,base="Build/";
+var tablet=/[?&]ipad\b/.test(location.search)||finger&&(function(){var g=document.createElement("canvas").getContext("webgl2"),yes=!!(g&&g.getExtension("WEBGL_compressed_texture_astc"));if(g){var l=g.getExtension("WEBGL_lose_context");if(l)l.loseContext()}return yes})();
+// A limiter in front of the speakers: ten blasts at once would otherwise add up to more than a speaker can play, and crackle.
+(function(){
+  if(!window.AudioNode||!window.DynamicsCompressorNode)return;var plug=AudioNode.prototype.connect;
+  // tablets keep sound off until a finger has been lifted once, and again after a call or a switch to another app
+  addEventListener("touchend",function(){var c=window.gawAudio;if(c&&c.state!=="running")c.resume()},{capture:true,passive:true});
+  AudioNode.prototype.connect=function(to){
+    var c=this.context;if(c.resume)window.gawAudio=c;if(!(to instanceof AudioDestinationNode)||this===c.gawOut)return plug.apply(this,arguments);
+    if(!c.gawIn){
+      var g=c.gawIn=c.createGain(),l=c.createDynamicsCompressor(),o=c.gawOut=c.createGain();
+      l.threshold.value=-12;l.knee.value=6;l.ratio.value=20;l.attack.value=.002;l.release.value=.18; // it also makes everything louder by itself, which g and o take back
+      g.gain.value=.75;o.gain.value=.8;plug.call(g,l);plug.call(l,o);plug.call(o,to)
+    }
+    return plug.call(this,c.gawIn)
+  }
+})();
+// Until the game listens to fingers itself, nobody hears them: a tap while it loads would leave a pretend mouse button stuck down.
+["touchstart","touchmove","touchend","touchcancel"].forEach(function(n){addEventListener(n,function(e){
+  if(window.gawFingers||e.target&&e.target.closest&&e.target.closest("#party"))return;if(e.cancelable)e.preventDefault();e.stopImmediatePropagation()},{capture:true,passive:false})});
+var msg=document.getElementById("msg"),shown=false;
+function show(){if(shown)return;shown=true;document.getElementById("load").remove();document.getElementById("c").focus()}
+window.gawReady=show; // the game calls this once it has drawn everything behind this page
+function go(){createUnityInstance(document.getElementById("c"),{
+  dataUrl:base+"WebGL.data.unityweb",frameworkUrl:base+"WebGL.framework.js.unityweb",codeUrl:base+"WebGL.wasm.unityweb",
+  streamingAssetsUrl:"StreamingAssets",companyName:"Gods at War",productName:"Gods at War",productVersion:"1.0",
+  devicePixelRatio:Math.min(window.devicePixelRatio||1,finger?1.5:2),
+  webglContextAttributes:{alpha:false,premultipliedAlpha:true} // solid, so the browser need not blend it with the page
+},function(p){document.getElementById("fill").style.width=85*p+"%";if(p>.89)msg.textContent="Waking the gods"})
+.then(function(){if(!shown){msg.textContent="Lighting the fires";document.getElementById("fill").style.width="100%"}setTimeout(show,40000);addEventListener("pointerdown",function(){document.getElementById("c").focus()})})
+.catch(function(e){msg.textContent="The game could not start: "+e})}
+function load(){var s=document.createElement("script");s.src=base+"WebGL.loader.js";s.onload=go;s.onerror=function(){msg.textContent="The game files did not arrive. Check the connection and reload"};document.body.appendChild(s)}
+if(tablet)fetch("Build-tablet/WebGL.loader.js",{method:"HEAD"}).then(function(r){if(r.ok)base="Build-tablet/"}).catch(function(){}).then(load);else load();
+</script>
+</body>
+</html>
