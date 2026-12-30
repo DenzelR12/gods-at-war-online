@@ -8,8 +8,8 @@
   function id(n) { var a = new Uint8Array(n), s = ""; crypto.getRandomValues(a); for (var i = 0; i < n; i++) s += LETTERS[a[i] % LETTERS.length]; return s; }
 
   // Words from a stranger's browser are never shown: only these.
-  var SAYS = ["That party runs a different version. Reload the page", "That party is full"];
-  function known(s) { return SAYS.indexOf(s) >= 0 ? s : "Could not join that party"; }
+  var SAYS = ["That session runs a different version. Reload the page", "That session is full"];
+  function known(s) { return SAYS.indexOf(s) >= 0 ? s : "Could not join that session"; }
   // A guest has little to say, a host a lot. Far more than that is an attempt to choke the match: it is left out, and whoever goes on is put out.
   var MOST = 120, SPARE = 600, LONGEST = 64;
 
@@ -59,11 +59,11 @@
 
   function stop(why) {
     turn++; timers.splice(0).forEach(function (t) { clearTimeout(t); clearInterval(t); }); for (var k in peers) drop(peers[k], true); peers = {}; inbox = []; if (room) room.close(); if (finder) finder.close(); room = finder = null;
-    N.state = 0; N.host = N.open = false; N.code = ""; N.why = why || ""; playing = false; card();
+    N.state = 0; N.host = N.open = false; N.code = ""; N.why = why || ""; playing = false;
   }
-  N.leave = function () { for (var k in peers) raw(peers[k], new Uint8Array([255]), true); var mine = turn; N.state = 0; setTimeout(function () { if (mine === turn) stop(""); }, 60); card(); };
+  N.leave = function () { for (var k in peers) raw(peers[k], new Uint8Array([255]), true); var mine = turn; N.state = 0; setTimeout(function () { if (mine === turn) stop(""); }, 60); };
 
-  function drop(p, quiet) { if (p.gone) return; p.gone = true; var was = p.up; p.up = false; try { p.pc.close(); } catch (e) { } delete peers[p.n]; if (quiet) return; if (was) inbox.push([p.n, new Uint8Array([254])]); if (!N.host && N.state) stop(was ? "The host has left" : "Could not connect to that party"); card(); }
+  function drop(p, quiet) { if (p.gone) return; p.gone = true; var was = p.up; p.up = false; try { p.pc.close(); } catch (e) { } delete peers[p.n]; if (quiet) return; if (was) inbox.push([p.n, new Uint8Array([254])]); if (!N.host && N.state) stop(was ? "The host has left" : "Could not connect to that session"); }
 
   function fair(p, b) {
     var t = Date.now(); p.left = Math.min(SPARE, (p.left === undefined ? SPARE : p.left) + (t - (p.last || t)) * MOST / 1000); p.last = t;
@@ -77,7 +77,7 @@
     pc.onconnectionstatechange = function () { var s = pc.connectionState; if (s === "failed" || s === "closed") drop(p); else if (s === "disconnected") setTimeout(function () { if (pc.connectionState !== "connected") drop(p); }, 6000); };
     function wire(c, sure) {
       c.binaryType = "arraybuffer"; if (sure) p.sure = c; else p.fast = c;
-      c.onopen = function () { if (p.sure && p.fast && p.sure.readyState === "open" && p.fast.readyState === "open" && !p.up && !p.gone) { p.up = true; inbox.push([n, new Uint8Array([253])]); if (!N.host) { N.state = 2; if (room) { room.close(); room = null; } } card(); } };
+      c.onopen = function () { if (p.sure && p.fast && p.sure.readyState === "open" && p.fast.readyState === "open" && !p.up && !p.gone) { p.up = true; inbox.push([n, new Uint8Array([253])]); if (!N.host) { N.state = 2; if (room) { room.close(); room = null; } } } };
       c.onclose = function () { drop(p); }; c.onmessage = function (e) { var b = new Uint8Array(e.data); if (b[0] === 255) { drop(p); return; } if (b[0] >= 253) return; if (N.host && !fair(p, b)) return; if (b.length > 16380) return; if (inbox.length < 4000) inbox.push([n, b]); };
     }
     if (starts) { wire(pc.createDataChannel("sure"), true); wire(pc.createDataChannel("fast", { ordered: false, maxRetransmits: 0 }), false); }
@@ -90,34 +90,34 @@
   function hostHears(m) {
     if (!m || m.to && m.to !== me) return; var p, k; for (k in peers) if (peers[k].them === m.from) p = peers[k];
     if (m.t === "hi") {
-      if (p) return; if (m.v !== VERSION) { room.send({ t: "no", to: m.from, why: "That party runs a different version. Reload the page" }); return; } var all = 1; for (k in peers) all++;
-      if (all >= seats) { room.send({ t: "no", to: m.from, why: "That party is full" }); return; }
+      if (p) return; if (m.v !== VERSION) { room.send({ t: "no", to: m.from, why: "That session runs a different version. Reload the page" }); return; } var all = 1; for (k in peers) all++;
+      if (all >= seats) { room.send({ t: "no", to: m.from, why: "That session is full" }); return; }
       p = peer(next++, m.from, true); var q = p; p.pc.createOffer().then(function (o) { return q.pc.setLocalDescription(o); }).then(function () { if (room && !q.gone) room.send({ t: "offer", to: m.from, from: me, sdp: q.pc.localDescription.sdp }); }).catch(function () { drop(q); }); later(function () { if (!q.up) drop(q); }, 20000);
     }
     else if (m.t === "answer" && p && !p.told) { q = p; p.pc.setRemoteDescription({ type: "answer", sdp: m.sdp }).then(function () { q.said(); }).catch(function () { drop(q); }); }
     else if (m.t === "ice" && p) p.ice(m.ice);
   }
   function hostRoom(code, isOpen) {
-    stop(""); N.state = 1; N.host = true; N.open = !!isOpen; N.code = code; var mine = turn; room = channel("room-" + code, hostHears); card();
-    return room.ready.then(function () { if (mine !== turn) return false; N.state = 2; if (isOpen) advertise(); card(); keep(code); return true; }).catch(function () { if (mine === turn) stop("Online play cannot be reached right now"); return false; });
+    stop(""); N.state = 1; N.host = true; N.open = !!isOpen; N.code = code; var mine = turn; room = channel("room-" + code, hostHears);
+    return room.ready.then(function () { if (mine !== turn) return false; N.state = 2; if (isOpen) advertise(); keep(code); return true; }).catch(function () { if (mine === turn) stop("Online play cannot be reached right now"); return false; });
   }
   // the message service may drop out during a long match: come back to it, so that friends can still join
   function keep(code) { every(function () { if (room && room.dead()) { room = channel("room-" + code, hostHears); room.ready.catch(function () { }); if (N.open && finder) { finder.close(); finder = channel("find", found); finder.ready.catch(function () { }); } } }, 8000); }
-  N.hostParty = function () { return hostRoom(id(8), false); };
+  N.hostParty = function () { return hostRoom(id(6), false); }; // short enough to say out loud; close to 900 million of them
 
   // ---- a guest
-  N.join = function (code, quiet) {
-    code = String(code || "").toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 8); if (!code) return Promise.resolve(false); stop(""); N.state = 1; N.code = code; var mine = turn, p = null; card();
+  N.join = function (code, quiet, typed) {
+    code = String(code || "").toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 8); if (!code) return Promise.resolve(false); stop(""); N.state = 1; N.code = code; var mine = turn, p = null;
     return new Promise(function (done) {
       function lost(why) { if (mine === turn) stop(why); done(false); }
       room = channel("room-" + code, function (m) {
         if (mine !== turn || !m || m.to !== me) return; if (m.t === "no") { lost(known(m.why)); return; }
         if (m.t === "offer" && !p) {
-          p = peer(1, m.from, false); p.pc.setRemoteDescription({ type: "offer", sdp: m.sdp }).then(function () { p.said(); return p.pc.createAnswer(); }).then(function (a) { return p.pc.setLocalDescription(a); }).then(function () { if (room) room.send({ t: "answer", to: m.from, from: me, sdp: p.pc.localDescription.sdp }); }).catch(function () { lost("Could not connect to that party"); });
+          p = peer(1, m.from, false); p.pc.setRemoteDescription({ type: "offer", sdp: m.sdp }).then(function () { p.said(); return p.pc.createAnswer(); }).then(function (a) { return p.pc.setLocalDescription(a); }).then(function () { if (room) room.send({ t: "answer", to: m.from, from: me, sdp: p.pc.localDescription.sdp }); }).catch(function () { lost("Could not connect to that session"); });
         }
         else if (m.t === "ice" && p) p.ice(m.ice);
       });
-      room.ready.then(function () { var tries = 0; (function ask() { if (mine !== turn || p || N.state !== 1) return; if (tries++ > 4) { lost("Nobody is in that party any more"); return; } room.send({ t: "hi", from: me, v: VERSION }); later(ask, quiet ? 900 : 1500); })(); }).catch(function () { lost("Online play cannot be reached right now"); });
+      room.ready.then(function () { var tries = 0; (function ask() { if (mine !== turn || p || N.state !== 1) return; if (tries++ > 4) { lost(typed ? "No session with that code" : "Nobody is in that session any more"); return; } room.send({ t: "hi", from: me, v: VERSION }); later(ask, quiet ? 900 : 1500); })(); }).catch(function () { lost("Online play cannot be reached right now"); });
       var watch = every(function () { if (N.state === 2) { clearInterval(watch); done(true); } }, 100); later(function () { if (N.state === 1) lost("Could not connect. Some networks block direct play"); }, 22000);
     });
   };
@@ -130,18 +130,18 @@
       if (!m || m.v !== VERSION || !N.host || !N.open || N.state !== 2) return; var n = count(); if (m.t === "who" && m.from !== me && n < seats) later(function () { if (finder) finder.send({ t: "here", to: m.from, code: N.code, n: n, v: VERSION }); }, Math.random() * 250);
       // two people who started looking at the same moment: the one whose code comes later joins the other
       var to = m.t === "who" && m.code && m.n === 1 && m.code < N.code ? m.code : m.t === "here" && m.to === me && m.n > 1 ? m.code : ""; // still alone, and there is a party with people in it
-      if (to && n === 1 && !busy() && !playing) N.join(to, true).then(function (ok) { if (ok) N.open = true; else if (!N.state) hostRoom(id(8), true); });
+      if (to && n === 1 && !busy() && !playing) N.join(to, true).then(function (ok) { if (ok) N.open = true; else if (!N.state) hostRoom(id(6), true); });
   }
   function seek() {
     var asks = 0, t = every(function () { if (count() > 1 || asks++ > 200) return; finder.send({ t: "who", from: me, code: N.code, n: 1, v: VERSION }); }, 4000 + Math.random() * 1500);
   }
   function busy() { for (var k in peers) return true; return false; }
   N.find = function () {
-    stop(""); N.state = 1; var mine = turn, seen = []; card();
+    stop(""); N.state = 1; var mine = turn, seen = [];
     var look = channel("find", function (m) { if (m && m.t === "here" && m.to === me && m.v === VERSION) seen.push(m); });
     return look.ready.then(function () { look.send({ t: "who", from: me, n: 0, v: VERSION }); return new Promise(function (r) { setTimeout(r, 1300); }); }).then(function () {
       look.close(); if (mine !== turn) return false; seen.sort(function (a, b) { return b.n - a.n; });
-      function attempt(i) { if (i >= seen.length || i > 2) return hostRoom(id(8), true); return N.join(seen[i].code, true).then(function (ok) { if (ok) { N.open = true; return true; } return N.state ? false : attempt(i + 1); }); }
+      function attempt(i) { if (i >= seen.length || i > 2) return hostRoom(id(6), true); return N.join(seen[i].code, true).then(function (ok) { if (ok) { N.open = true; return true; } return N.state ? false : attempt(i + 1); }); }
       return attempt(0);
     }).catch(function () { if (mine === turn) stop("Online play cannot be reached right now"); return false; });
   };
@@ -151,18 +151,10 @@
   N.send = function (to, bytes, sure) { if (to) { if (peers[to]) raw(peers[to], bytes, sure); return; } for (var k in peers) raw(peers[k], bytes, sure); };
   N.next = function () { return inbox.length ? inbox.shift() : null; };
   N.kick = function (n) { if (peers[n]) { raw(peers[n], new Uint8Array([255]), true); var p = peers[n]; setTimeout(function () { drop(p); }, 80); } };
-  N.playing = function (on) { playing = !!on; card(); };
+  N.playing = function (on) { playing = !!on; };
 
-  // ---- the card on the page: the link to send to friends
+  // ---- the link to send to friends (invite.js shows it)
   N.link = function () { return location.origin + location.pathname.replace(/index\.html$/, "") + "?party=" + N.code + (cfg && cfg.local ? "&net=local" : ""); };
-  function card() {
-    if (!root.document) return; var c = document.getElementById("party"); if (!c) return; var on = N.state === 2 && N.host && !N.open && !playing; c.style.display = on ? "flex" : "none"; if (!on) return; document.getElementById("plink").textContent = N.link().replace(/^https?:\/\//, "");
-  }
-  N.share = function () {
-    var b = document.getElementById("pcopy"), l = N.link(); function said(s) { b.textContent = s; setTimeout(function () { b.textContent = "Copy link"; }, 2200); }
-    if (navigator.maxTouchPoints > 0 && navigator.share) { navigator.share({ title: "Gods at War", url: l }).catch(function () { }); return; }
-    if (navigator.clipboard) navigator.clipboard.writeText(l).then(function () { said("Copied"); }, function () { said("Copy it by hand"); }); else said("Copy it by hand");
-  };
 
   // ---- a match goes on while its page is hidden: browsers stop drawing hidden pages, and the host's page is everybody's match
   if (root.document && root.requestAnimationFrame) {
