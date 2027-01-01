@@ -122,7 +122,7 @@
         }
         else if (m.t === "ice" && p) p.ice(m.ice);
       });
-      room.ready.then(function () { var tries = 0; (function ask() { if (mine !== turn || p || N.state !== 1) return; if (tries++ > 4) { lost(typed ? "No session with that code" : "Nobody is in that session any more"); return; } room.send({ t: "hi", from: me, v: VERSION }); later(ask, quiet ? 900 : 1500); })(); }).catch(function () { lost("Online play cannot be reached right now"); });
+      room.ready.then(function () { var tries = 0; (function ask() { if (mine !== turn || p || N.state !== 1) return; if (tries++ > (quiet ? 2 : 4)) { lost(typed ? "No session with that code" : "Nobody is in that session any more"); return; } room.send({ t: "hi", from: me, v: VERSION }); later(ask, quiet ? 700 : 1500); })(); }).catch(function () { lost("Online play cannot be reached right now"); });
       var watch = every(function () { if (N.state === 2) { clearInterval(watch); done(true); } }, 100); later(function () { if (N.state === 1) lost("Could not connect. Some networks block direct play"); }, 22000);
     });
   };
@@ -131,11 +131,16 @@
   function advertise() {
     finder = channel("find", found); finder.ready.catch(function () { }); seek();
   }
+  // Anyone can answer on the finder channel, so an answer can name a party that isn't there. A code that didn't answer is never tried again,
+  // and after any failed try this browser waits half a minute before it follows another answer by itself.
+  var dud = {}, restUntil = 0;
+  function trust(code) { return typeof code === "string" && /^[A-Z0-9]{6}$/.test(code) && !dud[code]; }
   function found(m) {
       if (!m || m.v !== VERSION || !N.host || !N.open || N.state !== 2) return; var n = count(); if (m.t === "who" && m.from !== me && n < seats) later(function () { if (finder) finder.send({ t: "here", to: m.from, code: N.code, n: n, v: VERSION }); }, Math.random() * 250);
       // two people who started looking at the same moment: the one whose code comes later joins the other
       var to = m.t === "who" && m.code && m.n === 1 && m.code < N.code ? m.code : m.t === "here" && m.to === me && m.n > 1 ? m.code : ""; // still alone, and there is a party with people in it
-      if (to && n === 1 && !busy() && !playing) N.join(to, true).then(function (ok) { if (ok) N.open = true; else if (!N.state) hostRoom(id(6), true); });
+      if (to && (!trust(to) || Date.now() < restUntil)) to = "";
+      if (to && n === 1 && !busy() && !playing) N.join(to, true).then(function (ok) { if (ok) N.open = true; else { dud[to] = 1; restUntil = Date.now() + 30000; if (!N.state) hostRoom(id(6), true); } });
   }
   function seek() {
     var asks = 0, t = every(function () { if (count() > 1 || asks++ > 200) return; finder.send({ t: "who", from: me, code: N.code, n: 1, v: VERSION }); }, 4000 + Math.random() * 1500);
@@ -145,8 +150,10 @@
     stop(""); N.state = 1; var mine = turn, seen = [];
     var look = channel("find", function (m) { if (m && m.t === "here" && m.to === me && m.v === VERSION) seen.push(m); });
     return look.ready.then(function () { look.send({ t: "who", from: me, n: 0, v: VERSION }); return new Promise(function (r) { setTimeout(r, 1300); }); }).then(function () {
-      look.close(); if (mine !== turn) return false; seen.sort(function (a, b) { return b.n - a.n; });
-      function attempt(i) { if (i >= seen.length || i > 2) return hostRoom(id(6), true); return N.join(seen[i].code, true).then(function (ok) { if (ok) { N.open = true; return true; } return N.state ? false : attempt(i + 1); }); }
+      look.close(); if (mine !== turn) return false; var codes = {};
+      seen = seen.filter(function (s) { if (!trust(s.code) || codes[s.code] || !(s.n >= 1 && s.n < seats)) return false; codes[s.code] = 1; return true; });
+      seen.sort(function (a, b) { return b.n - a.n; });
+      function attempt(i) { if (i >= seen.length || i > 2) return hostRoom(id(6), true); return N.join(seen[i].code, true).then(function (ok) { if (ok) { N.open = true; return true; } dud[seen[i].code] = 1; return N.state ? false : attempt(i + 1); }); }
       return attempt(0);
     }).catch(function () { if (mine === turn) stop("Online play cannot be reached right now"); return false; });
   };
