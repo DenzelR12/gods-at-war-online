@@ -12,6 +12,7 @@
   function known(s) { return SAYS.indexOf(s) >= 0 ? s : "Could not join that session"; }
   // A guest has little to say, a host a lot. Far more than that is an attempt to choke the match: it is left out, and whoever goes on is put out.
   var MOST = 120, SPARE = 600, LONGEST = 64;
+  var ASKING = 4; // asks to join that the host sets up at the same time
 
   // ---- the message service: many people, one named channel
   function localChannel(name, hear) {
@@ -27,7 +28,7 @@
     function die() { if (l.dead) return; l.dead = true; clearInterval(beat); for (var t in rooms) rooms[t].fail(new Error("line lost")); }
     ws.onopen = function () { wait.splice(0).forEach(function (m) { ws.send(JSON.stringify(m)); }); }; ws.onclose = ws.onerror = die;
     ws.onmessage = function (e) {
-      var m = JSON.parse(e.data), r = rooms[m.topic]; if (!r) return;
+      var m; try { m = JSON.parse(e.data); } catch (x) { return; } var r = m && rooms[m.topic]; if (!r) return;
       if (m.event === "phx_reply" && m.ref === r.ref) { if (m.payload.status === "ok") r.ok(); else r.fail(new Error("refused")); }
       else if (m.event === "broadcast" && m.payload && m.payload.event === "s") r.hear(m.payload.payload);
       else if (m.event === "phx_error" || m.event === "phx_close") r.fail(new Error("closed"));
@@ -90,8 +91,12 @@
   function hostHears(m) {
     if (!m || m.to && m.to !== me) return; var p, k; for (k in peers) if (peers[k].them === m.from) p = peers[k];
     if (m.t === "hi") {
-      if (p) return; if (m.v !== VERSION) { room.send({ t: "no", to: m.from, why: "That session runs a different version. Reload the page" }); return; } var all = 1; for (k in peers) all++;
+      if (p || typeof m.from !== "string" || m.from.length > 16) return; if (m.v !== VERSION) { room.send({ t: "no", to: m.from, why: "That session runs a different version. Reload the page" }); return; }
+      // Only players who are really connected fill a seat. Anyone can ask to join, and a stranger could ask again and again and never connect,
+      // so asks still being set up never make the session look full: past a few of them, the oldest one that has not answered makes room.
+      var all = 1, asking = []; for (k in peers) { if (peers[k].up) all++; else asking.push(peers[k]); }
       if (all >= seats) { room.send({ t: "no", to: m.from, why: "That session is full" }); return; }
+      if (asking.length >= ASKING) { var quiet = asking.filter(function (a) { return !a.told; }), pool = quiet.length ? quiet : asking; pool.sort(function (a, b) { return a.since - b.since; }); drop(pool[0], true); }
       p = peer(next++, m.from, true); var q = p; p.pc.createOffer().then(function (o) { return q.pc.setLocalDescription(o); }).then(function () { if (room && !q.gone) room.send({ t: "offer", to: m.from, from: me, sdp: q.pc.localDescription.sdp }); }).catch(function () { drop(q); }); later(function () { if (!q.up) drop(q); }, 20000);
     }
     else if (m.t === "answer" && p && !p.told) { q = p; p.pc.setRemoteDescription({ type: "answer", sdp: m.sdp }).then(function () { q.said(); }).catch(function () { drop(q); }); }
