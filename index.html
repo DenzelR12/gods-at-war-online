@@ -81,12 +81,15 @@ var tablet=/[?&]ipad\b/.test(location.search)||finger&&(function(){var g=documen
 var msg=document.getElementById("msg"),shown=false;
 function show(){if(shown)return;shown=true;if(holo){holo.terminate();holo=null}document.getElementById("load").remove();document.getElementById("c").focus()}
 window.gawReady=show; // the game calls this once it has drawn everything behind this page
+// iPads allow very little graphics memory. The moving loading picture keeps its own drawing surface, so on a tablet it stops, and the still picture stays,
+// just before the game makes its own. Otherwise the game can fail to start with "null is not an object (evaluating 'GL.shaders[id]...')".
+function calm(){if(!finger||!holo)return;holo.terminate();holo=null;var v=document.querySelector("#art canvas");if(v)v.remove();document.getElementById("art").className=""}
 function go(){createUnityInstance(document.getElementById("c"),{
   dataUrl:base+"WebGL.data.unityweb",frameworkUrl:base+"WebGL.framework.js.unityweb",codeUrl:base+"WebGL.wasm.unityweb",
   streamingAssetsUrl:"StreamingAssets",companyName:"Gods at War",productName:"Gods at War",productVersion:"1.0",
   devicePixelRatio:Math.min(window.devicePixelRatio||1,finger?1.5:2),
   webglContextAttributes:{alpha:false,premultipliedAlpha:true} // solid, so the browser need not blend it with the page
-},function(p){document.getElementById("fill").style.width=85*p+"%";if(p>.89)msg.textContent="Waking the gods"})
+},function(p){document.getElementById("fill").style.width=85*p+"%";if(p>.89){msg.textContent="Waking the gods";calm()}})
 .then(function(){if(!shown){msg.textContent="Lighting the fires";document.getElementById("fill").style.width="100%"}setTimeout(show,40000);addEventListener("pointerdown",function(){document.getElementById("c").focus()})})
 .catch(function(e){msg.textContent="The game could not start: "+e})}
 function load(){var s=document.createElement("script");s.src=base+"WebGL.loader.js";s.onload=go;s.onerror=function(){msg.textContent="The game files did not arrive. Check the connection and reload"};document.body.appendChild(s)}
