@@ -22,7 +22,8 @@
     return { id: p.id + " (set in order)", index: p.index, connected: true, mapping: "standard", timestamp: p.timestamp,
       buttons: v.map(button), axes: [x[0] || 0, x[1] || 0, x[2] || 0, x.length > 5 ? x[5] : (x[3] || 0)] };
   }
-  var playStation = /054c|dualsense|dualshock|wireless controller/i;
+  // Sony pads call themselves "Wireless Controller" in some browsers, and so do Xbox pads, so that name only counts without an Xbox sign.
+  function isPlayStation(id) { return /054c|dualsense|dualshock|playstation/i.test(id) || (/^wireless controller/i.test(id) && !/xbox|045e/i.test(id)); }
 
   // The controller on the screen.
   var held = [], axes = [0, 0, 0, 0], screenPad = null, on = false;
@@ -36,11 +37,38 @@
     var list = [], got = own() || [];
     for (var i = 0; i < got.length; i++) {
       var p = got[i];
-      list.push(p && p.connected !== false && p.mapping !== "standard" && playStation.test(p.id) && p.buttons.length >= 13 ? fromPlayStation(p) : p);
+      list.push(p && p.connected !== false && p.mapping !== "standard" && isPlayStation(p.id) && p.buttons.length >= 13 ? fromPlayStation(p) : p);
     }
     if (on) list.push(snapshot(list.length));
     return list;
   };
+
+  // Which kind of controller the player is using right now, so the game can show the right button names.
+  // window.gawPadKind() gives "playstation", "xbox", "nintendo" or "" (none yet, or a kind it can't tell), and
+  // a "gawpadkind" event goes out on window whenever it changes. The pad on the screen counts as a PlayStation pad.
+  var kind = "", marks = {};
+  function kindOf(p) {
+    var id = p.id || "";
+    if (/045e|xbox|xinput/i.test(id)) return "xbox";
+    if (/^Screen controller/.test(id) || isPlayStation(id)) return "playstation";
+    if (/057e|nintendo|pro controller|joy-con/i.test(id)) return "nintendo";
+    return "";
+  }
+  function watch() {
+    var l = []; try { l = navigator.getGamepads(); } catch (e) { }
+    for (var i = 0; i < l.length; i++) {
+      var p = l[i]; if (!p || p.connected === false) continue; var busy = false, k;
+      for (k = 0; k < p.buttons.length; k++) if (p.buttons[k].pressed || p.buttons[k].value > 0.3) busy = true;
+      for (k = 0; k < p.axes.length && k < 4; k++) if (Math.abs(p.axes[k]) > 0.3) busy = true;
+      if (!busy) continue;
+      var now = kindOf(p);
+      if (now !== kind) { kind = now; try { dispatchEvent(new CustomEvent("gawpadkind", { detail: kind })); } catch (e) { } }
+      break;
+    }
+    requestAnimationFrame(watch);
+  }
+  window.gawPadKind = function () { return kind; };
+  if (window.requestAnimationFrame) requestAnimationFrame(watch);
 
   var finger = navigator.maxTouchPoints > 0 && matchMedia("(pointer:coarse)").matches;
   if (!finger) return;
